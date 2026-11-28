@@ -200,6 +200,38 @@ COLORREF UnitColorFor(u16 type, bool allColors) {
     return RGB(64 + (h & 0x7Fu), 64 + ((h >> 8) & 0x7Fu), 64 + ((h >> 16) & 0x7Fu));
 }
 
+// 玩家队色 ramp（亮/中/暗），与单位精灵的队色重映射共用
+struct TeamRamp {
+    u8 bright[3];
+    u8 mid[3];
+    u8 dark[3];
+};
+
+const TeamRamp* TeamRamps() {
+    static const TeamRamp kRamps[12] = {
+        {{168, 8, 8}, {132, 4, 4}, {96, 0, 0}},             // 0 红（实测）
+        {{8, 52, 152}, {4, 32, 100}, {0, 8, 80}},           // 1 蓝（实测）
+        {{32, 144, 112}, {16, 84, 60}, {16, 84, 60}},       // 2 青（实测）
+        {{136, 64, 156}, {104, 48, 120}, {72, 28, 80}},     // 3 紫（实测）
+        {{200, 112, 16}, {160, 90, 13}, {120, 68, 10}},     // 4 橙（近似）
+        {{96, 40, 16}, {76, 32, 13}, {56, 24, 10}},         // 5 棕（近似）
+        {{204, 224, 208}, {163, 179, 166}, {122, 134, 125}},// 6 白（近似）
+        {{252, 252, 56}, {202, 202, 45}, {151, 151, 34}},   // 7 黄（近似）
+        {{8, 128, 8}, {6, 102, 6}, {5, 77, 5}},             // 8 绿（近似）
+        {{252, 252, 124}, {202, 202, 99}, {151, 151, 74}},  // 9 柠檬（近似）
+        {{236, 196, 176}, {189, 157, 141}, {142, 118, 106}},// 10 桃（近似）
+        {{204, 132, 184}, {163, 106, 147}, {122, 79, 110}}, // 11 皇家（近似）
+    };
+    return kRamps;
+}
+
+// 小地图单位点：按玩家 ID 关联玩家队色的亮色
+COLORREF PlayerDotColor(int colorIndex) {
+    if (colorIndex < 0 || colorIndex >= 12) colorIndex = 0;
+    const TeamRamp& ramp = TeamRamps()[colorIndex];
+    return RGB(ramp.bright[0], ramp.bright[1], ramp.bright[2]);
+}
+
 // 0x80D1：允许颜色循环时按时间旋转色相，让单位标记缓慢变色
 COLORREF RotateHue(COLORREF color, int degrees) {
     const int r = GetRValue(color);
@@ -3951,32 +3983,13 @@ const Buffer& MainWindow::TeamPaletteFor(int owner) const {
         auto inserted = teamPalettes_.emplace(owner, std::move(palette));
         return inserted.first->second;
     }
-    struct TeamRamp {
-        u8 bright[3];
-        u8 mid[3];
-        u8 dark[3];
-    };
-    static const TeamRamp kRamps[12] = {
-        {{168, 8, 8}, {132, 4, 4}, {96, 0, 0}},             // 0 红（实测）
-        {{8, 52, 152}, {4, 32, 100}, {0, 8, 80}},           // 1 蓝（实测）
-        {{32, 144, 112}, {16, 84, 60}, {16, 84, 60}},       // 2 青（实测）
-        {{136, 64, 156}, {104, 48, 120}, {72, 28, 80}},     // 3 紫（实测）
-        {{200, 112, 16}, {160, 90, 13}, {120, 68, 10}},     // 4 橙（近似）
-        {{96, 40, 16}, {76, 32, 13}, {56, 24, 10}},         // 5 棕（近似）
-        {{204, 224, 208}, {163, 179, 166}, {122, 134, 125}},// 6 白（近似）
-        {{252, 252, 56}, {202, 202, 45}, {151, 151, 34}},   // 7 黄（近似）
-        {{8, 128, 8}, {6, 102, 6}, {5, 77, 5}},             // 8 绿（近似）
-        {{252, 252, 124}, {202, 202, 99}, {151, 151, 74}},  // 9 柠檬（近似）
-        {{236, 196, 176}, {189, 157, 141}, {142, 118, 106}},// 10 桃（近似）
-        {{204, 132, 184}, {163, 106, 147}, {122, 79, 110}}, // 11 皇家（近似）
-    };
     int colorIndex = owner;
     if (map_.IsOpen()) {
         colorIndex = map_.players().player(owner).color;
         if (colorIndex < 0 || colorIndex >= 8) colorIndex = owner;
     }
     if (colorIndex < 0 || colorIndex >= 12) colorIndex = 0;
-    const TeamRamp& ramp = kRamps[colorIndex];
+    const TeamRamp& ramp = TeamRamps()[colorIndex];
     // 调色板 8..15：8/9/10 亮、11 中、12..15 暗（与原版起点标记一致）
     static const int kLevel[8] = {0, 0, 0, 1, 2, 2, 2, 2};
     for (int k = 0; k < 8; k++) {
@@ -4875,7 +4888,7 @@ void MainWindow::DrawMinimap(HDC dc) const {
         }
     }
 
-    // 单位：颜色沿用主视图规则
+    // 单位：按玩家 ID 关联玩家队色（中立/资源保留类型色）
     const int mapPxW = std::max(1, map_.width() * kTilePixels);
     const int mapPxH = std::max(1, map_.height() * kTilePixels);
     for (const UnitRecord& u : map_.units()) {
@@ -4889,8 +4902,23 @@ void MainWindow::DrawMinimap(HDC dc) const {
             ::DeleteObject(w);
             continue;
         }
+        // 颜色：默认按玩家 ID 关联玩家队色；中立/资源保留类型色，“所有颜色”按类型散列
+        COLORREF color;
+        const int owner = static_cast<int>(u.owner);
+        if (showAllColors_) {
+            color = UnitColorFor(u.type, true);
+        } else if (owner >= 0 && owner < 8) {
+            int colorIndex = owner;
+            if (map_.IsOpen()) {
+                colorIndex = map_.players().player(owner).color;
+                if (colorIndex < 0 || colorIndex >= 8) colorIndex = owner;
+            }
+            color = PlayerDotColor(colorIndex);
+        } else {
+            color = UnitColorFor(u.type, false);
+        }
         RECT r = {x, y, x + 2, y + 2};
-        HBRUSH b = ::CreateSolidBrush(CycleColor(UnitColorFor(u.type, showAllColors_), allowColorCycle_));
+        HBRUSH b = ::CreateSolidBrush(CycleColor(color, allowColorCycle_));
         ::FillRect(dc, &r, b);
         ::DeleteObject(b);
     }
