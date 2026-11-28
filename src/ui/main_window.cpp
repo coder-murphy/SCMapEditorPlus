@@ -4179,17 +4179,19 @@ void MainWindow::PaintTileToBuffer(int tx, int ty, u16 value) {
 
     const Buffer& wpe = map_.tileset().palette();
     if (wpe.size() < 256 * 4) return;
-    const int step = 32 / pxPerTile_;
     u8* base = static_cast<u8*>(dibBits_);
     const int stride = image_.width * 4;
 
+    // 与 TerrainRenderer 相同的最近邻采样：放大（>100%）时相邻目标像素复用同一源像素，
+    // 不能用 32/pxPerTile_（150% 时为 0 会把整块瓦片填成单色）
     for (int py = 0; py < pxPerTile_; py++) {
-        const int sy = py * step;
+        const int sy = (py * 32) / pxPerTile_;
         u8* row = base + static_cast<std::size_t>(ty * pxPerTile_ + py) * stride
                        + static_cast<std::size_t>(tx * pxPerTile_) * 4;
         const u8* src = block + sy * 32;
         for (int px = 0; px < pxPerTile_; px++) {
-            const u8* rgb = wpe.data() + static_cast<std::size_t>(src[px * step]) * 4;
+            const int sx = (px * 32) / pxPerTile_;
+            const u8* rgb = wpe.data() + static_cast<std::size_t>(src[sx]) * 4;
             row[px * 4 + 0] = rgb[2];
             row[px * 4 + 1] = rgb[1];
             row[px * 4 + 2] = rgb[0];
