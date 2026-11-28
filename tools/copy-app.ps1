@@ -12,10 +12,13 @@ if ([string]::IsNullOrEmpty($Dest)) { $Dest = Join-Path $root 'exe' }
 
 if ([string]::IsNullOrEmpty($Source)) {
     # 四配置里取 SCMDPlus.exe 最新的一份，保证 exe\ 跟最近一次构建一致
-    $configs = @('Win32\Debug', 'Win32\Release', 'x64\Debug', 'x64\Release')
+    # 同时兼容解决方案构建（bin\）与直接构建 vcxproj（src\bin\）
+    $configs = @('bin\Win32\Debug', 'bin\Win32\Release', 'bin\x64\Debug', 'bin\x64\Release',
+                 'src\bin\Win32\Debug', 'src\bin\Win32\Release',
+                 'src\bin\x64\Debug', 'src\bin\x64\Release')
     $newest = $null
     foreach ($config in $configs) {
-        $dir = Join-Path $root (Join-Path 'bin' $config)
+        $dir = Join-Path $root $config
         $exe = Join-Path $dir 'SCMDPlus.exe'
         if (-not (Test-Path -LiteralPath $exe)) { continue }
         $time = (Get-Item -LiteralPath $exe).LastWriteTimeUtc
